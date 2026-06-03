@@ -1,0 +1,75 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(currentUserPath())
+        && get(currentUserPath()).data.role == 'admin';
+    }
+
+    function memorialPath(memorialId) {
+      return /databases/$(database)/documents/memorials/$(memorialId);
+    }
+
+    function managesMemorial(memorialId) {
+      return signedIn()
+        && exists(memorialPath(memorialId))
+        && (
+          get(memorialPath(memorialId)).data.creator_account_id == request.auth.uid
+          || isAdmin()
+        );
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'creator';
+      allow update: if signedIn()
+        && (
+          (
+            request.auth.uid == userId
+            && request.resource.data.role == resource.data.role
+          )
+          || isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /memorials/{memorialId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.creator_account_id == request.auth.uid
+        && request.resource.data.published == true;
+      allow update, delete: if signedIn()
+        && (
+          resource.data.creator_account_id == request.auth.uid
+          || isAdmin()
+        );
+    }
+
+    match /eulogy_entries/{eulogyId} {
+      allow read: if true;
+      allow create: if request.resource.data.memorial_id is string
+        && exists(memorialPath(request.resource.data.memorial_id))
+        && request.resource.data.published == true;
+      allow update, delete: if managesMemorial(resource.data.memorial_id);
+    }
+
+    match /memorial_photos/{photoId} {
+      allow read: if true;
+      allow create: if request.resource.data.memorial_id is string
+        && exists(memorialPath(request.resource.data.memorial_id));
+      allow update, delete: if managesMemorial(resource.data.memorial_id);
+    }
+  }
+}
